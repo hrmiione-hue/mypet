@@ -27,7 +27,7 @@ jobs:
       - name: Prepare static site
         run: |
           mkdir _site
-          cp index.html _site/index.html
+          cp index.html layout.json layout-config.json _site/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
