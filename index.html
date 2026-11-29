@@ -178,11 +178,105 @@ const read=f=>new Promise((resolve,reject)=>{let r=new FileReader;r.onload=()=>r
 const layoutKey='petcloset-layout-test-18';
 function persistLayout(){try{localStorage.setItem(layoutKey,JSON.stringify(items.map(({id,row})=>({id,row}))));}catch(e){say('배치 저장 불가: 브라우저 저장소 제한');}}
 try{const l=JSON.parse(localStorage.getItem(layoutKey)||'null');if(l){const m=new Map(items.map(p=>[p.id,p]));items=[...l.filter(x=>m.has(x.id)).map(x=>{const p=m.get(x.id);m.delete(x.id);return {...p,row:x.row}}),...m.values()]}}catch(e){}
+let sharedRevision=null, saveUrl=null, adminKey='', layoutTouched=false;
 let gesture=null, suppress=0;
 function startDrag(e){const b=e.target.closest('.cloth');if(!b||cat!=='전체'||$('rack').dataset.rows!=='5'||e.touches.length!==1)return;const t=e.touches[0];gesture={b,id:b.dataset.id,x:t.clientX,y:t.clientY,active:false};const g=gesture;g.timer=setTimeout(()=>{if(gesture!==g)return;g.active=true;const r=b.getBoundingClientRect();g.ghost=document.createElement('div');g.ghost.className='dragghost';g.ghost.innerHTML=b.innerHTML;g.guide=document.createElement('div');g.guide.className='insert-guide';g.guide.hidden=true;document.body.append(g.guide);Object.assign(g.ghost.style,{width:r.width+'px',height:r.height+'px',left:r.left+'px',top:r.top+'px'});document.body.append(g.ghost);b.classList.add('dragging');g.dx=g.x-r.left;g.dy=g.y-r.top;},300)}
 function moveDrag(e){const g=gesture;if(!g)return;const t=e.touches[0];if(!t)return;if(!g.active){if(Math.hypot(t.clientX-g.x,t.clientY-g.y)>10){clearTimeout(g.timer);gesture=null}return}e.preventDefault();g.ghost.style.left=t.clientX-g.dx+'px';g.ghost.style.top=t.clientY-g.dy+'px';document.querySelectorAll('.lane.target').forEach(l=>l.classList.remove('target'));g.lane=document.elementFromPoint(t.clientX,t.clientY)?.closest('.lane');g.lane?.classList.add('target');g.lastX=t.clientX;document.querySelectorAll('.lane .cloth').forEach(b=>b.style.transform='');g.guide.hidden=true;g.before=null;if(g.lane){const peers=[...g.lane.querySelectorAll('.cloth')].filter(b=>b!==g.b);const rects=peers.map(b=>b.getBoundingClientRect());const k=rects.findIndex(r=>g.lastX<r.left+r.width/2);const n=k<0?peers.length:k;g.before=peers[n]||null;const lr=g.lane.getBoundingClientRect();const x=n===0?(rects[0]?.left??lr.left+8):n===peers.length?rects[n-1].right:(rects[n-1].right+rects[n].left)/2;Object.assign(g.guide.style,{left:Math.max(lr.left+2,Math.min(lr.right-5,x))+'px',top:(lr.top+12)+'px',height:Math.max(12,lr.height-24)+'px'});g.guide.hidden=false;if(n>0)peers[n-1].style.transform='translateX(-3px)';if(n<peers.length)peers[n].style.transform='translateX(3px)';}}
-function endDrag(e){const g=gesture;if(!g)return;gesture=null;clearTimeout(g.timer);if(!g.active)return;if(e.cancelable)e.preventDefault();suppress=Date.now()+700;g.ghost.remove();g.guide.remove();document.querySelectorAll('.lane .cloth').forEach(b=>b.style.transform='');g.b.classList.remove('dragging');document.querySelectorAll('.lane.target').forEach(l=>l.classList.remove('target'));if(e.type==='touchcancel'||!g.lane)return;const p=items.find(p=>p.id===g.id);const row=Number(g.lane.dataset.row);const peers=[...g.lane.querySelectorAll('.cloth')].filter(b=>b!==g.b);const before=g.before;items=items.filter(x=>x!==p);p.row=row;let i=before?items.findIndex(x=>x.id===before.dataset.id):items.map(x=>x.row).lastIndexOf(row)+1;if(i<0)i=items.length;items.splice(i,0,p);persistLayout();render();}
+function endDrag(e){const g=gesture;if(!g)return;gesture=null;clearTimeout(g.timer);if(!g.active)return;if(e.cancelable)e.preventDefault();suppress=Date.now()+700;g.ghost.remove();g.guide.remove();document.querySelectorAll('.lane .cloth').forEach(b=>b.style.transform='');g.b.classList.remove('dragging');document.querySelectorAll('.lane.target').forEach(l=>l.classList.remove('target'));if(e.type==='touchcancel'||!g.lane)return;const p=items.find(p=>p.id===g.id);const row=Number(g.lane.dataset.row);const peers=[...g.lane.querySelectorAll('.cloth')].filter(b=>b!==g.b);const before=g.before;items=items.filter(x=>x!==p);p.row=row;let i=before?items.findIndex(x=>x.id===before.dataset.id):items.map(x=>x.row).lastIndexOf(row)+1;if(i<0)i=items.length;items.splice(i,0,p);layoutTouched=true;if(!saveUrl)persistLayout();render();}
 $('rack').addEventListener('touchstart',startDrag,{passive:true});document.addEventListener('touchmove',moveDrag,{passive:false});document.addEventListener('touchend',endDrag,{passive:false});document.addEventListener('touchcancel',endDrag);$('rack').addEventListener('click',e=>{if(Date.now()<suppress){e.preventDefault();e.stopImmediatePropagation()}},true);
-const reset=document.createElement('button');reset.textContent='배치 초기화';reset.onclick=()=>{items=mergeConfirmed(items);persistLayout();render()};$('rows').after(reset);
+const reset=document.createElement('button');reset.textContent='배치 초기화';reset.onclick=()=>{items=mergeConfirmed(items);layoutTouched=true;if(!saveUrl)persistLayout();render()};$('rows').after(reset);
+
+
+const saveLayoutButton=document.createElement('button');
+saveLayoutButton.textContent='배치 저장';
+saveLayoutButton.hidden=true;
+reset.after(saveLayoutButton);
+const layoutStatus=document.createElement('span');
+layoutStatus.setAttribute('role','status');
+layoutStatus.style.marginInlineStart='0.5em';
+saveLayoutButton.after(layoutStatus);
+
+const adminDialog=document.createElement('dialog');
+adminDialog.innerHTML='<form method="dialog"><label>관리자 키 <input type="password" required autocomplete="off" pattern="[0-9a-f]{64}"></label> <button value="cancel" formnovalidate>취소</button> <button value="save">저장</button></form>';
+document.body.append(adminDialog);
+
+async function publishLayout(){
+  const payload={
+    revision:sharedRevision,
+    items:items.filter(item=>item.locked).map(({id,row})=>({id,row})),
+  };
+  if(!adminKey){
+    adminDialog.returnValue='';
+    adminDialog.showModal();
+    await new Promise(resolve=>adminDialog.addEventListener('close',resolve,{once:true}));
+    const field=adminDialog.querySelector('input');
+    if(adminDialog.returnValue==='save') adminKey=field.value;
+    field.value='';
+    if(!adminKey) return;
+  }
+  saveLayoutButton.disabled=true;
+  layoutStatus.textContent='공유 배치를 저장하는 중…';
+  try {
+    const response=await fetch(saveUrl,{
+      method:'POST',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+adminKey},
+      body:JSON.stringify(payload),
+    });
+    if(response.status===401){
+      adminKey='';
+      layoutStatus.textContent='관리자 키를 확인해 주세요.';
+      return;
+    }
+    if(response.status===409){
+      layoutStatus.textContent='다른 곳에서 더 최신 배치가 저장됐습니다. 배포가 끝난 뒤 새로고침해 주세요.';
+      return;
+    }
+    if(!response.ok) throw Error();
+    sharedRevision=(await response.json()).revision;
+    layoutStatus.textContent='저장 완료. GitHub Pages 배포가 끝나면 다른 브라우저에 적용됩니다.';
+  } catch {
+    layoutStatus.textContent='배치를 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
+  } finally {
+    saveLayoutButton.disabled=false;
+  }
+}
+saveLayoutButton.onclick=publishLayout;
+
+async function loadSharedLayout(){
+  try {
+    const config=await fetch('./layout-config.json',{cache:'no-store'});
+    if(config.ok){
+      const candidate=(await config.json()).saveUrl;
+      if(candidate){
+        const url=new URL(candidate);
+        if(url.protocol==='https:'&&url.hostname.endsWith('.workers.dev')&&url.pathname==='/layout') saveUrl=url.href;
+      }
+    }
+  } catch {}
+  try {
+    const response=await fetch('./layout.json',{cache:'no-store'});
+    if(!response.ok) return;
+    const shared=await response.json();
+    if(shared.revision!==null){
+      const approvedIds=new Set(confirmed.map(({id})=>id));
+      if(!/^[0-9a-f-]{36}$/.test(shared.revision)||!Array.isArray(shared.items)||
+         shared.items.length!==approvedIds.size||new Set(shared.items.map(item=>item?.id)).size!==approvedIds.size||
+         !shared.items.every(item=>approvedIds.has(item?.id)&&Number.isInteger(item.row)&&item.row>=1&&item.row<=5)) return;
+      sharedRevision=shared.revision;
+      if(!layoutTouched&&!gesture){
+        const remaining=new Map(items.map(item=>[item.id,item]));
+        const ordered=shared.items.map(({id,row})=>{
+          const item=remaining.get(id);
+          remaining.delete(id);
+          return {...item,row};
+        });
+        items=[...ordered,...remaining.values()];
+        render();
+      }
+    }
+    saveLayoutButton.hidden=!saveUrl;
+  } catch {}
+}
+loadSharedLayout();
 
 render();$('runtime').textContent='v2.0 · JavaScript 실행됨';$('rack').addEventListener('contextmenu',e=>e.preventDefault());$('rack').addEventListener('dragstart',e=>e.preventDefault());</script></html>
